@@ -5,6 +5,18 @@ const MINI = new LogicalSize(320, 320);
 const MAIN_MIN = new LogicalSize(720, 480);
 let mainSize = new LogicalSize(960, 640);
 
+// The window is created transparent so the mini timer can float with rounded
+// corners. The native title bar shows the window's own background, so the
+// full window needs an opaque one (matches --bg in App.css).
+const MAIN_BG = [28, 28, 32, 255];
+const CLEAR_BG = [0, 0, 0, 0];
+
+/** Paint the full window's background so its title bar isn't see-through. */
+export async function initMainWindow() {
+  if (!isTauri) return;
+  await getCurrentWindow().setBackgroundColor(MAIN_BG);
+}
+
 /** Shrink to the small always-on-top floating timer. */
 export async function enterMini() {
   if (!isTauri) return;
@@ -19,6 +31,7 @@ export async function enterMini() {
   await w.setResizable(false);
   await w.setDecorations(false);
   await w.setShadow(false);
+  await w.setBackgroundColor(CLEAR_BG);
   await w.setSize(MINI);
   await w.setAlwaysOnTop(true);
 }
@@ -38,6 +51,7 @@ export async function exitMini() {
   if (!isTauri) return;
   const w = getCurrentWindow();
   await w.setAlwaysOnTop(false);
+  await w.setBackgroundColor(MAIN_BG);
   await w.setDecorations(true);
   await w.setShadow(true);
   await w.setResizable(true);

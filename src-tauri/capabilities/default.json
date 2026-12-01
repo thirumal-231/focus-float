@@ -12,6 +12,7 @@
     "core:window:allow-set-decorations",
     "core:window:allow-set-resizable",
     "core:window:allow-set-shadow",
+    "core:window:allow-set-background-color",
     "notification:default",
     "opener:default"
   ]
