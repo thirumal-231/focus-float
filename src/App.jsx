@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 import { api, lastDayStarts } from "./api";
 import { useTimer } from "./useTimer";
-import { enterMini, exitMini } from "./window";
+import { enterMini, exitMini, initMainWindow } from "./window";
 import Settings from "./Settings";
 import Sidebar from "./Sidebar";
 import TaskList from "./TaskList";
@@ -69,6 +69,10 @@ export default function App() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    initMainWindow().catch((e) => setError(`Window error: ${e}`));
+  }, []);
 
   useEffect(() => {
     try {
