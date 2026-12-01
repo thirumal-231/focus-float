@@ -1,3 +1,7 @@
+mod commands;
+mod db;
+
+use std::sync::Mutex;
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
@@ -7,6 +11,11 @@ use tauri::{
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let conn = db::open(&dir.join("focus-float.db"))?;
+            app.manage(commands::Db(Mutex::new(conn)));
+
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .on_tray_icon_event(|tray, event| {
@@ -29,6 +38,18 @@ pub fn run() {
                 .build(app)?;
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_projects,
+            commands::create_project,
+            commands::update_project,
+            commands::delete_project,
+            commands::list_tasks,
+            commands::create_task,
+            commands::update_task,
+            commands::delete_task,
+            commands::record_pomodoro,
+            commands::project_stats,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running app");
 }
