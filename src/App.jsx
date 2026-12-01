@@ -1,161 +1,249 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
+import { api, lastDayStarts } from "./api";
+import { useTimer } from "./useTimer";
+import { enterMini, exitMini } from "./window";
+import Settings from "./Settings";
+import Sidebar from "./Sidebar";
+import TaskList from "./TaskList";
+import StatsView from "./StatsView";
+import { MiniTimer, TimerBar } from "./TimerBar";
 
-// const DURATIONS = {
-//   focus: 5,
-//   break: 3,
-//   longBreak: 4,
-// };
-const DURATIONS = {
-  focus: 25 * 60,
-  break: 5 * 60,
-  longBreak: 15 * 60,
-};
+const SELECTED_KEY = "focus-float:selected-project";
 
-const SESSIONS_BEFORE_LONG_BREAK = 4;
-// [frequency Hz, start offset s, duration s]
-const sounds = {
-  focusEnd: new Audio("/sounds/focus-end.mp3"),
-  breakEnd: new Audio("/sounds/break-end.mp3"),
-};
-
-function playSound(name) {
-  const audio = sounds[name];
-  audio.currentTime = 0;
-  audio.volume = 1;
-  audio.play().catch(console.error);
+function loadSelected() {
+  try {
+    return Number(localStorage.getItem(SELECTED_KEY)) || null;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
-  const [mode, setMode] = useState("focus");
-  const [seconds, setSeconds] = useState(DURATIONS.focus);
-  const [running, setRunning] = useState(false);
-  const [deadline, setDeadline] = useState(null);
-  const [sessions, setSessions] = useState(0);
-  const audioRef = useRef(null);
+  const [projects, setProjects] = useState([]);
+  const [selectedId, setSelectedId] = useState(loadSelected);
+  const [tasks, setTasks] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [view, setView] = useState("tasks");
+  const [mini, setMini] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [error, setError] = useState(null);
+  const dayStarts = lastDayStarts(7);
+
+  const refresh = useCallback(async () => {
+    try {
+      const ps = await api.listProjects();
+      setProjects(ps);
+      const id = ps.some((p) => p.id === selectedId)
+        ? selectedId
+        : (ps[0]?.id ?? null);
+      if (id !== selectedId) setSelectedId(id);
+      if (id == null) {
+        setTasks([]);
+        setStats(null);
+        return;
+      }
+      const [ts, st] = await Promise.all([
+        api.listTasks(id),
+        api.projectStats(id, lastDayStarts(7)),
+      ]);
+      setTasks(ts);
+      setStats(st);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [selectedId]);
+
+  const timer = useTimer({
+    onFocusComplete: async (task, secs) => {
+      if (!task) return;
+      try {
+        await api.recordPomodoro(task.id, Date.now() - secs * 1000, secs);
+      } catch (e) {
+        setError(`Could not save pomodoro: ${e}`);
+      }
+      refresh();
+    },
+  });
 
   useEffect(() => {
-    if (!running || deadline === null) return;
+    refresh();
+  }, [refresh]);
 
-    const tick = () => {
-      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      setSeconds(remaining);
-
-      if (remaining > 0) return;
-
-      // Timer finished: play sound, then start the next phase automatically
-      let nextMode;
-      if (mode === "focus") {
-        playSound("focusEnd");
-        const count = sessions + 1;
-        setSessions(count);
-        nextMode =
-          count % SESSIONS_BEFORE_LONG_BREAK === 0 ? "longBreak" : "break";
-      } else {
-        playSound("breakEnd");
-        nextMode = "focus";
-      }
-
-      setMode(nextMode);
-      setSeconds(DURATIONS[nextMode]);
-      setDeadline(Date.now() + DURATIONS[nextMode] * 1000);
-    };
-
-    tick();
-    const intervalId = setInterval(tick, 250);
-
-    return () => clearInterval(intervalId);
-  }, [running, deadline, mode, sessions]);
-
-  function startOrResume() {
-    if (seconds === 0) return;
-
-    setDeadline(Date.now() + seconds * 1000);
-    setRunning(true);
-  }
-
-  function pause() {
-    if (deadline !== null) {
-      setSeconds(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+  useEffect(() => {
+    try {
+      if (selectedId != null) localStorage.setItem(SELECTED_KEY, selectedId);
+    } catch {
+      // ignore
     }
+  }, [selectedId]);
 
-    setRunning(false);
-    setDeadline(null);
+  // Keep the timer's task in sync with edits made in the list.
+  const { activeTask, setActiveTask } = timer;
+  useEffect(() => {
+    if (!activeTask) return;
+    const fresh = tasks.find((t) => t.id === activeTask.id);
+    if (fresh && (fresh.title !== activeTask.title || fresh.done !== activeTask.done)) {
+      setActiveTask(fresh);
+    }
+  }, [tasks, activeTask, setActiveTask]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("mini-mode", mini);
+  }, [mini]);
+
+  async function run(action) {
+    try {
+      await action();
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+    await refresh();
   }
 
-  function reset() {
-    setRunning(false);
-    setDeadline(null);
-    setSeconds(DURATIONS[mode]);
+  async function toggleMini(next) {
+    setMini(next);
+    try {
+      await (next ? enterMini() : exitMini());
+    } catch (e) {
+      setError(`Window error: ${e}`);
+    }
   }
 
-  function switchMode(nextMode) {
-    setRunning(false);
-    setDeadline(null);
-    setMode(nextMode);
-    setSeconds(DURATIONS[nextMode]);
+  const selected = projects.find((p) => p.id === selectedId) ?? null;
+
+  if (mini) {
+    return <MiniTimer timer={timer} onExpand={() => toggleMini(false)} />;
   }
-
-  const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
-  const secs = String(seconds % 60).padStart(2, "0");
-  const isBreak = mode !== "focus";
-
-  const label =
-    mode === "focus"
-      ? "TIME TO FOCUS"
-      : mode === "longBreak"
-        ? "LONG BREAK"
-        : "TAKE A BREATHER";
-
-  const status = running
-    ? mode === "focus"
-      ? `Session ${(sessions % SESSIONS_BEFORE_LONG_BREAK) + 1} of ${SESSIONS_BEFORE_LONG_BREAK}`
-      : "Relax and recharge."
-    : "Ready when you are.";
 
   return (
-    <main className="panel" data-tauri-drag-region>
-      <header data-tauri-drag-region>FOCUS FLOAT</header>
+    <div className="app">
+      <Sidebar
+        projects={projects}
+        selectedId={selectedId}
+        onSelect={(id) => {
+          setSelectedId(id);
+          setView("tasks");
+        }}
+        onCreate={(name, color) =>
+          run(async () => {
+            const id = await api.createProject(name, color);
+            setSelectedId(id);
+          })
+        }
+        onUpdate={(id, name, color) => run(() => api.updateProject(id, name, color))}
+        onDelete={(id) =>
+          run(async () => {
+            await api.deleteProject(id);
+            if (timer.activeTask?.project_id === id) timer.stop();
+          })
+        }
+        onOpenSettings={() => setShowSettings(true)}
+      />
 
-      <nav>
-        <button
-          className={mode === "focus" ? "active" : ""}
-          onClick={() => switchMode("focus")}
-        >
-          Focus
-        </button>
+      <section className="content">
+        {selected ? (
+          <>
+            <div className="content-head">
+              <h2>
+                <span className="dot" style={{ background: selected.color }} />
+                {selected.name}
+              </h2>
+              <div className="tabs" role="tablist">
+                <button
+                  role="tab"
+                  aria-selected={view === "tasks"}
+                  className={view === "tasks" ? "active" : ""}
+                  onClick={() => setView("tasks")}
+                >
+                  Tasks
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={view === "stats"}
+                  className={view === "stats" ? "active" : ""}
+                  onClick={() => setView("stats")}
+                >
+                  Stats
+                </button>
+              </div>
+            </div>
 
-        <button
-          className={isBreak ? "active" : ""}
-          onClick={() => switchMode("break")}
-        >
-          Break
-        </button>
-      </nav>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+                <button className="icon-btn" onClick={() => setError(null)}>
+                  ✕
+                </button>
+              </p>
+            )}
 
-      <p className="session-label" data-tauri-drag-region>
-        {label}
-      </p>
+            <div className="content-body">
+              {view === "tasks" ? (
+                <TaskList
+                  project={selected}
+                  tasks={tasks}
+                  stats={stats}
+                  focusMinutes={timer.minutes.focus}
+                  activeTaskId={timer.activeTask?.id}
+                  running={timer.running}
+                  onCreate={(title, estimate) =>
+                    run(() => api.createTask(selected.id, title, estimate))
+                  }
+                  onUpdate={(task) =>
+                    run(async () => {
+                      await api.updateTask(task);
+                      // Finishing the task you're timing ends its session.
+                      if (task.done && timer.activeTask?.id === task.id) timer.stop();
+                    })
+                  }
+                  onDelete={(id) =>
+                    run(async () => {
+                      await api.deleteTask(id);
+                      if (timer.activeTask?.id === id) timer.stop();
+                    })
+                  }
+                  onPlay={(task) => {
+                    if (timer.activeTask?.id === task.id && timer.mode === "focus") {
+                      timer.running ? timer.pause() : timer.start();
+                    } else {
+                      timer.startTask(task);
+                    }
+                  }}
+                />
+              ) : (
+                <StatsView
+                  project={selected}
+                  tasks={tasks}
+                  stats={stats}
+                  dayStarts={dayStarts}
+                  focusMinutes={timer.minutes.focus}
+                />
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="empty-state">
+            <h2>Welcome to Focus Float</h2>
+            <p>Create a project in the sidebar to start adding tasks.</p>
+            {error && <p className="error">{error}</p>}
+          </div>
+        )}
 
-      <h1 data-tauri-drag-region>
-        {minutes}:{secs}
-      </h1>
+        <TimerBar timer={timer} onMini={() => toggleMini(true)} />
+      </section>
 
-      <div className="controls">
-        <button className="start" onClick={running ? pause : startOrResume}>
-          {running
-            ? "Pause"
-            : seconds < DURATIONS[mode] && seconds > 0
-              ? "Resume"
-              : "Start"}
-        </button>
-
-        <button onClick={reset}>Reset</button>
-      </div>
-
-      <p className="status" data-tauri-drag-region>
-        {status}
-      </p>
-    </main>
+      {showSettings && (
+        <Settings
+          minutes={timer.minutes}
+          onSave={(next) => {
+            timer.setMinutes(next);
+            setShowSettings(false);
+          }}
+          onCancel={() => setShowSettings(false)}
+        />
+      )}
+    </div>
   );
 }

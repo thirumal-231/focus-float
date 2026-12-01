@@ -14,13 +14,16 @@
     "windows": [
       {
         "label": "main",
-        "width": 320,
-        "height": 320,
-        "decorations": false,
+        "title": "Focus Float",
+        "width": 960,
+        "height": 640,
+        "minWidth": 720,
+        "minHeight": 480,
+        "decorations": true,
         "transparent": true,
-        "alwaysOnTop": true,
-        "resizable": false,
-        "shadow": false
+        "alwaysOnTop": false,
+        "resizable": true,
+        "shadow": true
       }
     ]
   },
